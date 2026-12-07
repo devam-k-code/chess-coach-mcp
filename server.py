@@ -28,11 +28,20 @@ PIECE_VALUES = {
 
 # thresholds are roughly what chess.com / lichess use, these are UNOFFICIAL
 def _label(cp_loss):
-    # TODO: 10 / 50 / 90 / 200 cut-offs
-    ...
+    if cp_loss <= 10:
+        return "best"
+    if cp_loss <= 50:
+        return "good"
+    if cp_loss <= 90:
+        return "inaccuracy"
+    if cp_loss <= 200:
+        return "mistake"
+    return "blunder"
+
 
 def _pov_cp(score, color):
-    # TODO: score.pov(color).score(mate_score=10000), clamped to +-MATE_CAP
+    cp = score.pov(color).score(mate_score=10000)
+    # TODO: return cp, but kept between -MATE_CAP and MATE_CAP
     ...
 
 
