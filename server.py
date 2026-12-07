@@ -3,8 +3,14 @@ fetches a recent game from Chess.com, runs Stockfish on it and returns an
 analysis of the game for Claude
 """
 
+# standard library
+import json
 import os
+import ssl
+import urllib.request
 
+# third party (look at requirements.txt)
+import certifi
 import chess
 import chess.engine
 
@@ -16,6 +22,10 @@ DEFAULT_DEPTH = int(os.environ.get("CHESS_COACH_DEPTH", "14"))
 # mate scores come back as ~10,000, so missing a mate looked like a 9000cp
 # blunder and tanked accuracy even when you were still totally winning, so cap it.
 MATE_CAP = 1000
+
+# chess.com asks API clients to say who they are
+CONTACT = os.environ.get("CHESS_COACH_CONTACT", "anonymous")
+USER_AGENT = f"chess-coach/0.1 (contact: {CONTACT})"
 
 PIECE_VALUES = {
     chess.PAWN: 1,
@@ -41,10 +51,20 @@ def _label(cp_loss):
 
 def _pov_cp(score, color):
     cp = score.pov(color).score(mate_score=10000)
-    # TODO: return cp, but kept between -MATE_CAP and MATE_CAP
-    ...
+    return max(-MATE_CAP, min(MATE_CAP, cp))
 
 
 def _material(board, color):
     return sum(PIECE_VALUES[p.piece_type]
                for p in board.piece_map().values() if p.color == color)
+
+
+# python.org: Python on macOS ships without root certificates, so HTTPS
+# fails until you run "Install Certificates.command". certifi brings its own root certificates.
+SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
+
+
+def _get_json(url):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=30, context=SSL_CONTEXT) as r:
+        return json.load(r)
