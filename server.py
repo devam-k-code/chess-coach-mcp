@@ -5,6 +5,7 @@ analysis of the game for Claude
 
 # standard library
 import json
+import math
 import os
 import ssl
 import time
@@ -174,3 +175,41 @@ def analyze_game(game, depth=DEFAULT_DEPTH):
         engine.quit()
 
     return reports
+
+
+def side_stats(reports, color):
+    moves = [m for m in reports if m.color == color]
+    if not moves:
+        return {}
+    avg = sum(m.cp_loss for m in moves) / len(moves)
+    # made-up curve, not chess.com's: 0 avg loss = 100%, then drops off fast and levels out
+    accuracy = max(0, min(100, 103 * math.exp(-avg / 180) - 3))
+    return {
+        "accuracy": round(accuracy, 1),
+        "avg_cp_loss": round(avg, 1),
+        "inaccuracies": sum(m.label == "inaccuracy" for m in moves),
+        "mistakes": sum(m.label == "mistake" for m in moves),
+        "blunders": sum(m.label == "blunder" for m in moves),
+        "only_moves": sum(m.only_move for m in moves),
+        "sacrifices": sum(m.sacrifice for m in moves),
+    }
+
+
+def summary(game, reports, you=None):
+    h = game.headers
+    white, black = h.get("White", "?"), h.get("Black", "?")
+    side = None
+    if you:
+        name = you.strip().lower()
+        side = "white" if name == white.lower() else "black" if name == black.lower() else None
+    return {
+        "white": white,
+        "black": black,
+        "result": h.get("Result", "*"),
+        # chess.com puts the opening in a url like .../openings/Italian-Game
+        "opening": h.get("ECOUrl", "").split("/")[-1].replace("-", " "),
+        "you": side,
+        "white_stats": side_stats(reports, "white"),
+        "black_stats": side_stats(reports, "black"),
+        "eval_curve": [m.eval_after for m in reports],
+    }
