@@ -5,3 +5,4 @@ venv/
 .env
 chess_debrief*.html
 before.txt
+.pytest_cache/
