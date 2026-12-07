@@ -4,19 +4,21 @@ analysis of the game for Claude
 """
 
 # standard library
+import io
 import json
 import math
 import os
 import ssl
 import time
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 # third party (look at requirements.txt)
 import certifi
 import chess
 import chess.engine
 import chess.pgn
+from mcp.server.fastmcp import FastMCP
 
 STOCKFISH_PATH = os.environ.get("STOCKFISH_PATH", "stockfish")
 # 14 is a good amount of half-moves to analyze as it is quick and strong
@@ -213,3 +215,90 @@ def summary(game, reports, you=None):
         "black_stats": side_stats(reports, "black"),
         "eval_curve": [m.eval_after for m in reports],
     }
+
+
+# ---- MCP tools: what Claude can call ----
+# the docstrings are what Claude reads to decide when to use each tool
+
+mcp = FastMCP("chess-coach")
+
+
+def _read_pgn(pgn):
+    game = chess.pgn.read_game(io.StringIO(pgn))
+    if game is None:
+        raise ValueError("Could not read that PGN.")
+    return game
+
+
+def _debrief(game, depth, you):
+    reports = analyze_game(game, depth)
+    s = summary(game, reports, you)
+    # your worst moves first, or both sides' if we don't know which side you were
+    yours = [m for m in reports if s["you"] in (None, m.color)]
+    worst = sorted((m for m in yours if m.cp_loss > 50), key=lambda m: -m.cp_loss)
+    return s, reports, [asdict(m) for m in worst[:5]]
+
+
+@mcp.tool()
+def analyze_last_game(username: str, depth: int = DEFAULT_DEPTH) -> str:
+    """Analyze the player's most recent Chess.com game with Stockfish.
+    Returns accuracy for both sides, the eval curve, and your worst moves,
+    each with the better move and the opponent's punishing reply.
+    depth: 10 is fast, 18 is thorough."""
+    g = fetch_last_game(username)
+    s, _, worst = _debrief(_read_pgn(g["pgn"]), depth, username)
+    return json.dumps({"summary": s, "worst_moves": worst,
+                       "url": g.get("url"), "time_class": g.get("time_class")}, indent=1)
+
+
+@mcp.tool()
+def analyze_pgn(pgn: str, you: str = "", depth: int = DEFAULT_DEPTH) -> str:
+    """Analyze any game from PGN text (no Chess.com needed). `you` is your
+    name as written in the PGN, so the debrief focuses on your side."""
+    s, reports, worst = _debrief(_read_pgn(pgn), depth, you or None)
+    return json.dumps({"summary": s, "worst_moves": worst,
+                       "all_moves": [asdict(m) for m in reports]}, indent=1)
+
+
+@mcp.tool()
+def recent_mistake_patterns(username: str, count: int = 10, depth: int = 12) -> str:
+    """Analyze the player's last `count` games to find recurring weaknesses:
+    average accuracy, blunders, and games lost from a winning position.
+    Uses a lower depth by default because it analyzes many games."""
+    games = []
+    for g in fetch_recent_games(username, count):
+        try:
+            s, _, _ = _debrief(_read_pgn(g["pgn"]), depth, username)
+        except Exception as e:  # one broken game shouldn't stop the rest
+            games.append({"url": g.get("url"), "error": str(e)})
+            continue
+        stats = s[f"{s['you']}_stats"] if s["you"] else {}
+        sign = 1 if s["you"] == "white" else -1
+        peak = max((sign * e for e in s["eval_curve"]), default=0)
+        lost = s["result"] == ("0-1" if s["you"] == "white" else "1-0")
+        games.append({
+            "url": g.get("url"),
+            "time_class": g.get("time_class"),
+            "opening": s["opening"],
+            "accuracy": stats.get("accuracy"),
+            "blunders": stats.get("blunders"),
+            "mistakes": stats.get("mistakes"),
+            "peak_advantage": peak,
+            # you were up 2+ pawns at some point and still lost
+            "lost_from_winning": lost and peak >= 200,
+        })
+
+    ok = [g for g in games if g.get("accuracy") is not None]
+    totals = {}
+    if ok:
+        totals = {
+            "games": len(ok),
+            "avg_accuracy": round(sum(g["accuracy"] for g in ok) / len(ok), 1),
+            "blunders": sum(g["blunders"] for g in ok),
+            "lost_from_winning": sum(g["lost_from_winning"] for g in ok),
+        }
+    return json.dumps({"totals": totals, "games": games}, indent=1)
+
+
+if __name__ == "__main__":
+    mcp.run()
