@@ -9,11 +9,13 @@ import os
 import ssl
 import time
 import urllib.request
+from dataclasses import dataclass
 
 # third party (look at requirements.txt)
 import certifi
 import chess
 import chess.engine
+import chess.pgn
 
 STOCKFISH_PATH = os.environ.get("STOCKFISH_PATH", "stockfish")
 # 14 is a good amount of half-moves to analyze as it is quick and strong
@@ -93,3 +95,82 @@ def fetch_last_game(username):
     if not games:
         raise ValueError(f"No games found for '{username}'.")
     return games[0]
+
+
+@dataclass
+class MoveReport:
+    ply: int
+    move_number: int
+    color: str          # "white" or "black"
+    san: str            # the move you played, e.g. "Nxe5"
+    best_san: str       # what the engine wanted instead (same as san if you found it)
+    cp_loss: int
+    label: str
+    eval_after: int     # from white's side, what the eval bar shows
+    only_move: bool     # every other move was way worse
+    sacrifice: bool     # gave up material on purpose and it was still good
+    reply: str          # how the opponent punishes it, e.g. "5... Qg5 6. O-O Qxg2"
+    fen_before: str     # board before the move, for the diagram
+    uci: str            # your move as "g1f3", for the red arrow
+    best_uci: str       # the engine move, for the green arrow
+
+
+def _captured_value(board, move):
+    # en passant lands on an empty square, but it's always a pawn
+    if board.is_en_passant(move):
+        return 1
+    piece = board.piece_at(move.to_square)
+    return PIECE_VALUES[piece.piece_type] if piece else 0
+
+
+def analyze_game(game, depth=DEFAULT_DEPTH):
+    board = game.board()
+    limit = chess.engine.Limit(depth=depth)
+    reports = []
+
+    engine = chess.engine.SimpleEngine.popen_uci(STOCKFISH_PATH)
+    try:
+        # top 2 lines, so we can tell when a move was the only good one
+        lines = engine.analyse(board, limit, multipv=2)
+
+        for move in game.mainline_moves():
+            mover = board.turn
+            best = lines[0]["pv"][0]
+            best_pov = _pov_cp(lines[0]["score"], mover)
+            second_pov = _pov_cp(lines[1]["score"], mover) if len(lines) > 1 else best_pov
+
+            san, best_san = board.san(move), board.san(best)
+            fen_before, move_number = board.fen(), board.fullmove_number
+            took = _captured_value(board, move)
+            board.push(move)
+
+            # the position after this move is the position before the next one,
+            # so this one search does both jobs (half the engine time)
+            lines = engine.analyse(board, limit, multipv=2)
+            actual_pov = _pov_cp(lines[0]["score"], mover)
+            cp_loss = max(0, best_pov - actual_pov)  # below 0 is just search noise
+
+            pv = lines[0].get("pv", [])  # empty once the game is over
+            lost = _captured_value(board, pv[0]) if pv else 0
+
+            reports.append(MoveReport(
+                ply=len(reports) + 1,
+                move_number=move_number,
+                color="white" if mover == chess.WHITE else "black",
+                san=san,
+                best_san=best_san,
+                cp_loss=cp_loss,
+                label=_label(cp_loss),
+                eval_after=_pov_cp(lines[0]["score"], chess.WHITE),
+                only_move=cp_loss <= 10 and best_pov - second_pov >= 150,
+                # the opponent's best reply wins material back, but the engine still likes it
+                sacrifice=cp_loss <= 20 and lost - took >= 2 and actual_pov >= 50,
+                reply=board.variation_san(pv[:3]) if pv else "",
+                fen_before=fen_before,
+                uci=move.uci(),
+                best_uci=best.uci(),
+            ))
+    finally:
+        engine.quit()
+
+    return reports
