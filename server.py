@@ -7,6 +7,7 @@ analysis of the game for Claude
 import json
 import os
 import ssl
+import time
 import urllib.request
 
 # third party (look at requirements.txt)
@@ -68,3 +69,27 @@ def _get_json(url):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=30, context=SSL_CONTEXT) as r:
         return json.load(r)
+
+
+def _archives(username):
+    name = username.strip().lower()
+    return _get_json(f"https://api.chess.com/pub/player/{name}/games/archives")["archives"]
+
+
+# gets the most recent games first
+def fetch_recent_games(username, count=1):
+    games = []
+    for month_url in reversed(_archives(username)):
+        month = _get_json(month_url).get("games", [])
+        games.extend(reversed(month))
+        if len(games) >= count:
+            return games[:count]
+        time.sleep(0.3)  # doesn't flood the API
+    return games
+
+
+def fetch_last_game(username):
+    games = fetch_recent_games(username, 1)
+    if not games:
+        raise ValueError(f"No games found for '{username}'.")
+    return games[0]
