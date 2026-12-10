@@ -3,11 +3,13 @@ turns an analyzed game into one self-contained HTML page: board, eval bar,
 scoresheet and a plain-language note for every move. no internet needed to view it.
 """
 
+import functools
 import html
 import json
+import os
+import re
 
 import chess
-import chess.svg
 
 
 def _line(fen, reply):
@@ -20,6 +22,26 @@ def _line(fen, reply):
         move = board.push_san(tok)
         steps.append({"san": tok, "n": n, "white": white, "uci": move.uci(), "fen": board.fen()})
     return steps
+
+
+PIECES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pieces", "merida")
+
+
+@functools.cache
+def _pieces():
+    """The merida set (Armando Hernandez Marroquin, GPLv2+, via lichess) as {"K": svg inner, "p": ...},
+    the inside of each file so the page can wrap it in its own <svg>."""
+    out = {}
+    for color in "wb":
+        for kind in "KQRBNP":
+            with open(os.path.join(PIECES_DIR, color + kind + ".svg"), encoding="utf-8") as f:
+                svg = f.read()
+            inner = svg[svg.index(">", svg.index("<svg")) + 1:svg.rindex("</svg>")]
+            # every file calls its gradient "a"; on one page they'd all point at the first one
+            uid = "m" + color + kind
+            inner = re.sub(r'id="a"', f'id="{uid}"', inner).replace("url(#a)", f"url(#{uid})")
+            out[kind if color == "w" else kind.lower()] = inner
+    return out
 
 
 def _game_data(summary, reports, url, depth, cap, avatars, notes=None, overview=""):
@@ -44,7 +66,7 @@ def _game_data(summary, reports, url, depth, cap, avatars, notes=None, overview=
         "depth": depth,
         "cap": cap,
         "avatars": avatars or {},
-        "pieces": chess.svg.PIECES,
+        "pieces": _pieces(),
         "notes": {str(ply): n for ply, n in (notes or {}).items()},  # json keys are strings
         "overview": overview,
     }
@@ -522,7 +544,7 @@ function drawBoard(animate) {
     const [x, y] = xy(sq);
     d.style.left = x * 12.5 + "%"; d.style.top = y * 12.5 + "%";
     d.dataset.sq = sq;
-    d.innerHTML = '<svg viewBox="0 0 45 45">' + D.pieces[p] + "</svg>";  // from python-chess, not user input
+    d.innerHTML = '<svg viewBox="0 0 50 50">' + D.pieces[p] + "</svg>";  // our own bundled piece files, not user input
     pieces.append(d);
   }
   if (!m) return;

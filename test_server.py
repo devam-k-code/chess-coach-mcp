@@ -226,3 +226,10 @@ def test_report_carries_the_notes():
     data = json.loads(page.split('id="data">')[1].split("</script>")[0])
     assert data["notes"]["3"]["why"].startswith("The queen")
     assert data["overview"] == "Check captures."
+
+
+def test_piece_set_loads_with_unique_gradients():
+    import report
+    pieces = report._pieces()
+    assert sorted(pieces) == sorted("KQRBNPkqrbnp")
+    assert all("<svg" not in svg and 'id="a"' not in svg for svg in pieces.values())
