@@ -87,3 +87,7 @@ The tests that need the engine are skipped if Stockfish isn't installed.
 - Opening names from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0)
 - Merida piece set by Armando Hernandez Marroquin (GPLv2+), from [Lichess](https://github.com/lichess-org/lila)
 - Winning-chance and accuracy formulas from [Lichess](https://lichess.org/page/accuracy)
+
+## License
+
+[GPL-3.0](LICENSE). The bundled piece set is GPLv2+ and the opening list is CC0.
