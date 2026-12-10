@@ -1,16 +1,20 @@
 """
 fetches a recent game from Chess.com, runs Stockfish on it and returns an
-analysis of the game for Claude
+analysis of the game for the assistant
 """
 
 # standard library
+import base64
+import functools
 import io
 import json
 import math
 import os
+import re
 import ssl
 import time
 import urllib.request
+import webbrowser
 from dataclasses import asdict, dataclass
 
 # third party (look at requirements.txt)
@@ -19,6 +23,8 @@ import chess
 import chess.engine
 import chess.pgn
 from mcp.server.fastmcp import FastMCP
+
+import report
 
 STOCKFISH_PATH = os.environ.get("STOCKFISH_PATH", "stockfish")
 # 14 is a good amount of half-moves to analyze as it is quick and strong
@@ -42,17 +48,30 @@ PIECE_VALUES = {
     chess.KING: 0,  # Kings in chess can't be captured so it doesn't count
 }
 
-# thresholds are roughly what chess.com / lichess use, these are UNOFFICIAL
-def _label(cp_loss):
-    if cp_loss <= 10:
+def _win(cp):
+    """Chance of winning (0 to 1, a draw counts half) for a score in centipawns.
+    Lichess's formula, fitted on real games."""
+    return 1 / (1 + math.exp(-0.00368208 * cp))
+
+
+# judged by how much of your winning chance a move throws away, like chess.com does,
+# so dropping from -8 to -10 in a lost position isn't called a mistake
+def _label(win_loss):
+    if win_loss <= 0.01:
         return "best"
-    if cp_loss <= 50:
+    if win_loss < 0.05:
         return "good"
-    if cp_loss <= 90:
+    if win_loss < 0.10:
         return "inaccuracy"
-    if cp_loss <= 200:
+    if win_loss < 0.20:
         return "mistake"
     return "blunder"
+
+
+# a "!!" should be rare: the best move, a real piece left for the taking,
+# and you weren't already winning anyway (chess.com skips those too)
+def _brilliant(win_loss, best_pov, actual_pov, given):
+    return win_loss <= 0.01 and given >= 3 and best_pov < 300 and actual_pov >= 0
 
 
 def _pov_cp(score, color):
@@ -108,6 +127,7 @@ class MoveReport:
     san: str            # the move you played, e.g. "Nxe5"
     best_san: str       # what the engine wanted instead (same as san if you found it)
     cp_loss: int
+    win_loss: float     # share of the winning chance this move gave away (0 to 1)
     label: str
     eval_after: int     # from white's side, what the eval bar shows
     only_move: bool     # every other move was way worse
@@ -116,6 +136,10 @@ class MoveReport:
     fen_before: str     # board before the move, for the diagram
     uci: str            # your move as "g1f3", for the red arrow
     best_uci: str       # the engine move, for the green arrow
+    book: bool = False
+    reason: str = ""        # why a bad move was bad: allows_mate, missed_mate, hangs, missed_material
+    reason_piece: str = ""  # the piece that reason is about, e.g. "knight"
+    seconds: float | None = None  # time spent on the move, from the PGN clock  # still following a known opening line
 
 
 def _captured_value(board, move):
@@ -126,17 +150,77 @@ def _captured_value(board, move):
     return PIECE_VALUES[piece.piece_type] if piece else 0
 
 
+OPENINGS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "openings")
+
+
+@functools.cache  # read the files once, on first use
+def _book():
+    """Every position on a named opening line, and the name of each line's end.
+    Data: lichess-org/chess-openings (CC0)."""
+    positions, names = set(), {}
+    for path in sorted(os.listdir(OPENINGS_DIR)):
+        if not path.endswith(".tsv"):
+            continue
+        with open(os.path.join(OPENINGS_DIR, path), encoding="utf-8") as f:
+            next(f)  # header: eco, name, pgn
+            for row in f:
+                _, name, pgn = row.rstrip("\n").split("\t")
+                board = chess.Board()
+                try:
+                    for tok in pgn.split():
+                        if not tok.rstrip(".").isdigit():  # skip move numbers like "1."
+                            board.push_san(tok)
+                            positions.add(board.epd())
+                except ValueError:  # a line we can't read is just left out
+                    continue
+                names[board.epd()] = name
+    return positions, names
+
+
+# the coach's "why", checked from the most serious down
+def _reason(best_score, after_score, best_took, given):
+    if after_score.is_mate() and after_score.mate() < 0:
+        return "allows_mate"
+    if best_score.is_mate() and best_score.mate() > 0:
+        return "missed_mate"
+    if given >= 3:
+        return "hangs"
+    if best_took >= 3:
+        return "missed_material"
+    return ""
+
+
+def move_times(game):
+    """Seconds each move took, from chess.com's [%clk] comments. None where we can't tell
+    (daily games, or a PGN without clocks)."""
+    tc = re.fullmatch(r"(\d+)(?:\+(\d+))?", game.headers.get("TimeControl", ""))
+    clock = {chess.WHITE: float(tc[1]), chess.BLACK: float(tc[1])} if tc else {}
+    inc = float(tc[2] or 0) if tc else 0.0
+    times = []
+    for node in game.mainline():
+        mover = not node.board().turn  # the side that just moved
+        left = node.clock()
+        if left is None or mover not in clock:
+            times.append(None)
+            continue
+        times.append(round(max(0.0, clock[mover] - left + inc), 1))  # the increment is added after the move
+        clock[mover] = left
+    return times
+
+
 def analyze_game(game, depth=DEFAULT_DEPTH):
     board = game.board()
     limit = chess.engine.Limit(depth=depth)
     reports = []
+    book_positions, _ = _book()
+    in_book = True  # once a game leaves known theory it never comes back
 
     engine = chess.engine.SimpleEngine.popen_uci(STOCKFISH_PATH)
     try:
         # top 2 lines, so we can tell when a move was the only good one
         lines = engine.analyse(board, limit, multipv=2)
 
-        for move in game.mainline_moves():
+        for move, seconds in zip(game.mainline_moves(), move_times(game)):
             mover = board.turn
             best = lines[0]["pv"][0]
             best_pov = _pov_cp(lines[0]["score"], mover)
@@ -145,16 +229,28 @@ def analyze_game(game, depth=DEFAULT_DEPTH):
             san, best_san = board.san(move), board.san(best)
             fen_before, move_number = board.fen(), board.fullmove_number
             took = _captured_value(board, move)
+            best_took = _captured_value(board, best)
+            best_target = board.piece_at(best.to_square)
+            best_score = lines[0]["score"].pov(mover)
             board.push(move)
+            in_book = in_book and board.epd() in book_positions
 
             # the position after this move is the position before the next one,
             # so this one search does both jobs (half the engine time)
             lines = engine.analyse(board, limit, multipv=2)
             actual_pov = _pov_cp(lines[0]["score"], mover)
             cp_loss = max(0, best_pov - actual_pov)  # below 0 is just search noise
+            win_loss = max(0.0, _win(best_pov) - _win(actual_pov))
 
             pv = lines[0].get("pv", [])  # empty once the game is over
             lost = _captured_value(board, pv[0]) if pv else 0
+
+            label = "book" if in_book else _label(win_loss)
+            reason = piece = ""
+            if label in ("inaccuracy", "mistake", "blunder"):
+                reason = _reason(best_score, lines[0]["score"].pov(mover), best_took, lost - took)
+                target = board.piece_at(pv[0].to_square) if reason == "hangs" else best_target
+                piece = chess.piece_name(target.piece_type) if target and reason in ("hangs", "missed_material") else ""
 
             reports.append(MoveReport(
                 ply=len(reports) + 1,
@@ -163,15 +259,19 @@ def analyze_game(game, depth=DEFAULT_DEPTH):
                 san=san,
                 best_san=best_san,
                 cp_loss=cp_loss,
-                label=_label(cp_loss),
+                win_loss=round(win_loss, 4),
+                label=label,
                 eval_after=_pov_cp(lines[0]["score"], chess.WHITE),
-                only_move=cp_loss <= 10 and best_pov - second_pov >= 150,
-                # the opponent's best reply wins material back, but the engine still likes it
-                sacrifice=cp_loss <= 20 and lost - took >= 2 and actual_pov >= 50,
+                only_move=not in_book and win_loss <= 0.01 and _win(best_pov) - _win(second_pov) >= 0.2,
+                sacrifice=not in_book and _brilliant(win_loss, best_pov, actual_pov, lost - took),
                 reply=board.variation_san(pv[:3]) if pv else "",
                 fen_before=fen_before,
                 uci=move.uci(),
                 best_uci=best.uci(),
+                book=in_book,
+                reason=reason,
+                reason_piece=piece,
+                seconds=seconds,
             ))
     finally:
         engine.quit()
@@ -183,9 +283,10 @@ def side_stats(reports, color):
     moves = [m for m in reports if m.color == color]
     if not moves:
         return {}
-    avg = sum(m.cp_loss for m in moves) / len(moves)
-    # made-up curve, not chess.com's: 0 avg loss = 100%, then drops off fast and levels out
-    accuracy = max(0, min(100, 103 * math.exp(-avg / 180) - 3))
+    avg = sum(0 if m.book else m.cp_loss for m in moves) / len(moves)
+    # lichess's per-move accuracy from the winning chance lost, averaged; book moves are perfect
+    per_move = [100 if m.book else 103.1668 * math.exp(-4.354 * m.win_loss) - 3.1669 for m in moves]
+    accuracy = max(0, min(100, sum(per_move) / len(per_move)))
     return {
         "accuracy": round(accuracy, 1),
         "avg_cp_loss": round(avg, 1),
@@ -195,6 +296,18 @@ def side_stats(reports, color):
         "only_moves": sum(m.only_move for m in moves),
         "sacrifices": sum(m.sacrifice for m in moves),
     }
+
+
+# the name of the deepest named opening position the game reached
+def _opening_name(reports):
+    name = ""
+    for m in reports:
+        if not m.book:
+            break
+        board = chess.Board(m.fen_before)
+        board.push_uci(m.uci)
+        name = _book()[1].get(board.epd(), name)
+    return name
 
 
 def summary(game, reports, you=None):
@@ -209,7 +322,7 @@ def summary(game, reports, you=None):
         "black": black,
         "result": h.get("Result", "*"),
         # chess.com puts the opening in a url like .../openings/Italian-Game
-        "opening": h.get("ECOUrl", "").split("/")[-1].replace("-", " "),
+        "opening": _opening_name(reports) or h.get("ECOUrl", "").split("/")[-1].replace("-", " "),
         "you": side,
         "white_stats": side_stats(reports, "white"),
         "black_stats": side_stats(reports, "black"),
@@ -217,8 +330,8 @@ def summary(game, reports, you=None):
     }
 
 
-# ---- MCP tools: what Claude can call ----
-# the docstrings are what Claude reads to decide when to use each tool
+# ---- MCP tools: what the assistant can call ----
+# the docstrings are what the assistant reads to decide when to use each tool
 
 mcp = FastMCP("chess-coach")
 
@@ -235,7 +348,8 @@ def _debrief(game, depth, you):
     s = summary(game, reports, you)
     # your worst moves first, or both sides' if we don't know which side you were
     yours = [m for m in reports if s["you"] in (None, m.color)]
-    worst = sorted((m for m in yours if m.cp_loss > 50), key=lambda m: -m.cp_loss)
+    worst = sorted((m for m in yours if m.label in ("inaccuracy", "mistake", "blunder")),
+                   key=lambda m: -m.win_loss)
     return s, reports, [asdict(m) for m in worst[:5]]
 
 
@@ -243,8 +357,10 @@ def _debrief(game, depth, you):
 def analyze_last_game(username: str, depth: int = DEFAULT_DEPTH) -> str:
     """Analyze the player's most recent Chess.com game with Stockfish.
     Returns accuracy for both sides, the eval curve, and your worst moves,
-    each with the better move and the opponent's punishing reply.
-    depth: 10 is fast, 18 is thorough."""
+    each with the better move, the opponent's punishing reply, why it went wrong
+    (reason), and how long it took (seconds).
+    To show the player a visual review, write coaching notes for these moves and
+    pass them to build_html_report. depth: 10 is fast, 18 is thorough."""
     g = fetch_last_game(username)
     s, _, worst = _debrief(_read_pgn(g["pgn"]), depth, username)
     return json.dumps({"summary": s, "worst_moves": worst,
@@ -298,6 +414,82 @@ def recent_mistake_patterns(username: str, count: int = 10, depth: int = 12) -> 
             "lost_from_winning": sum(g["lost_from_winning"] for g in ok),
         }
     return json.dumps({"totals": totals, "games": games}, indent=1)
+
+
+def _avatar(username):
+    """The player's Chess.com profile picture as a data: URL, so the report works
+    offline. Empty if they have none or anything goes wrong."""
+    try:
+        url = _get_json(f"https://api.chess.com/pub/player/{username.strip().lower()}").get("avatar")
+        if not url or not url.startswith("https://images.chesscomfiles.com/"):
+            return ""
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=15, context=SSL_CONTEXT) as r:
+            kind, data = r.headers.get_content_type(), r.read(300_001)
+    except (OSError, ValueError):  # network errors and bad json; the report just uses a piece instead
+        return ""
+    if kind not in ("image/png", "image/jpeg", "image/gif", "image/webp") or len(data) > 300_000:
+        return ""
+    return f"data:{kind};base64,{base64.b64encode(data).decode()}"
+
+
+# saved next to this file; .gitignore keeps it out of the repo
+REPORT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chess_debrief.html")
+
+
+NOTE_LIMIT = 600  # characters; a note is a few sentences, not an essay
+
+
+def _clean_notes(notes, reports):
+    """Keep only well-formed notes for moves that exist: {ply: {"why", "fix"}}.
+    They come from the model, so nothing is trusted: wrong types and unknown plies are dropped."""
+    plies = {m.ply for m in reports}
+    out = {}
+    for n in notes or []:
+        if not isinstance(n, dict) or not isinstance(n.get("ply"), int) or n["ply"] not in plies:
+            continue
+        note = {k: n[k].strip()[:NOTE_LIMIT] for k in ("why", "fix") if isinstance(n.get(k), str) and n[k].strip()}
+        if note:
+            out[n["ply"]] = note
+    return out
+
+
+@mcp.tool()
+def build_html_report(username: str = "", pgn: str = "", depth: int = DEFAULT_DEPTH,
+                      notes: list[dict] | None = None, overview: str = "") -> str:
+    """Analyze a game and open a visual review in the browser: board, eval bar,
+    move list, a card for every move with the better move and how mistakes get
+    punished, and a step-by-step "Explain" for each mistake.
+    Give EITHER `username` (their latest Chess.com game) OR `pgn` text.
+
+    Write the coaching yourself, as a coach talking to the player:
+    first call analyze_last_game (or analyze_pgn) and study worst_moves, then call
+    this with the same game and
+      notes: one per mistake, [{"ply": 18, "why": "...", "fix": "..."}], where ply
+        comes from worst_moves. "why" (2-3 sentences) says what the move allowed and
+        the idea behind it, in plain words a club player gets. "fix" (1-2 sentences)
+        is a habit or question to ask next time. Don't restate the better move or
+        the punishing line: the page already shows both on the board. Only use
+        moves and squares from the engine data; never invent a line.
+      overview: 2-4 sentences on what to work on after this game.
+    Moves you leave out get the built-in wording. Returns the stats and worst moves."""
+    if pgn.strip():
+        game, url = _read_pgn(pgn), None
+    elif username.strip():
+        g = fetch_last_game(username)
+        game, url = _read_pgn(g["pgn"]), g.get("url")
+        avatars = {side: _avatar(game.headers.get(side.title(), "")) for side in ("white", "black")}
+    else:
+        raise ValueError("Give either a username or a PGN.")
+
+    s, reports, worst = _debrief(game, depth, username or None)
+    with open(REPORT_PATH, "w", encoding="utf-8") as f:
+        f.write(report.render_html(s, reports, MATE_CAP, url=url, depth=depth,
+                                   avatars=avatars if url else None,
+                                   notes=_clean_notes(notes, reports),
+                                   overview=overview.strip()[:NOTE_LIMIT * 2] if isinstance(overview, str) else ""))
+    webbrowser.open("file://" + REPORT_PATH)
+    return json.dumps({"report": REPORT_PATH, "summary": s, "worst_moves": worst}, indent=1)
 
 
 if __name__ == "__main__":
