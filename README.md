@@ -15,6 +15,8 @@ An MCP server that reviews your Chess.com games. It fetches the game, runs Stock
 
 The report is a single HTML file with everything built in, so it works offline.
 
+Built for Claude Desktop: Claude runs the analysis, writes the coaching notes and talks you through the game. It's a standard MCP server, so other MCP clients can use the tools too.
+
 ## Tools
 
 | Tool | What it does |

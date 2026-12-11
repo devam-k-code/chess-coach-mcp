@@ -23,6 +23,7 @@ import chess
 import chess.engine
 import chess.pgn
 from mcp.server.fastmcp import FastMCP
+from mcp.types import Icon
 
 import report
 
@@ -333,7 +334,10 @@ def summary(game, reports, you=None):
 # ---- MCP tools: what the assistant can call ----
 # the docstrings are what the assistant reads to decide when to use each tool
 
-mcp = FastMCP("chess-coach")
+# the merida knight, shown next to the server's name in clients that support icons
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "pieces", "merida", "wN.svg"), "rb") as f:
+    ICON = f"data:image/svg+xml;base64,{base64.b64encode(f.read()).decode()}"
+mcp = FastMCP("chess-coach", icons=[Icon(src=ICON, mimeType="image/svg+xml", sizes=["any"])])
 
 
 def _read_pgn(pgn):
