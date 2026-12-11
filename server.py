@@ -10,6 +10,7 @@ import io
 import json
 import math
 import os
+import shutil
 import re
 import ssl
 import time
@@ -28,9 +29,12 @@ from mcp.types import Icon
 
 import report
 
-STOCKFISH_PATH = os.environ.get("STOCKFISH_PATH", "stockfish")
+# apps opened from the Dock don't see Homebrew's PATH, so also try where brew puts it
+STOCKFISH_PATH = (os.environ.get("STOCKFISH_PATH") or shutil.which("stockfish")
+                  or next((p for p in ("/opt/homebrew/bin/stockfish", "/usr/local/bin/stockfish")
+                           if os.path.exists(p)), "stockfish"))
 # 14 is a good amount of half-moves to analyze as it is quick and strong
-DEFAULT_DEPTH = int(os.environ.get("CHESS_COACH_DEPTH", "14"))
+DEFAULT_DEPTH = int(os.environ.get("CHESS_COACH_DEPTH") or "14")
 
 # cp is centipawns, the unit Stockfish uses to score a position.
 # mate scores come back as ~10,000, so missing a mate looked like a 9000cp

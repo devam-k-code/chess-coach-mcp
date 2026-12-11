@@ -26,9 +26,19 @@ Built for Claude Desktop: Claude runs the analysis, writes the coaching notes an
 | `recent_mistake_patterns` | Looks across your last N games for recurring problems, like throwing away winning positions |
 | `build_html_report` | Opens the visual review. The assistant can pass in its own coaching notes for each mistake; moves without a note get the built-in wording |
 
-## Setup
+## Install
 
-You need Python 3.10 or newer and Stockfish.
+The easy way, for Claude Desktop:
+
+1. Install Stockfish: `brew install stockfish` on a Mac, or from [stockfishchess.org](https://stockfishchess.org/download/).
+2. Download `chess-coach.mcpb` from the [latest release](https://github.com/devam-k-code/chess-coach-mcp/releases/latest).
+3. Double-click it and click **Install** in Claude Desktop.
+
+Then ask Claude to review your last game, with your Chess.com or Lichess username.
+
+## Manual setup
+
+For other MCP clients, or to run it from source. You need Python 3.10 or newer and Stockfish.
 
 ```bash
 brew install stockfish
@@ -72,6 +82,14 @@ Each position is searched once, and the same search serves as the "after" for on
 | 20% or more | blunder |
 
 Accuracy uses Lichess's per-move accuracy formula, averaged over the game, with book moves counting as perfect. Mate scores are capped, so missing a mate while still completely winning isn't scored as a disaster.
+
+## Building the extension
+
+```bash
+python3 pack.py
+```
+
+This writes `dist/chess-coach.mcpb`. Attach it to a GitHub release.
 
 ## Tests
 

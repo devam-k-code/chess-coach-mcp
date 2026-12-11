@@ -6,3 +6,4 @@ venv/
 chess_debrief*.html
 before.txt
 .pytest_cache/
+dist/

@@ -1,0 +1,53 @@
+{
+  "manifest_version": "0.4",
+  "name": "chess-coach",
+  "display_name": "Chess Coach",
+  "version": "0.1.0",
+  "description": "Reviews your Chess.com and Lichess games with Stockfish and opens an interactive coaching report.",
+  "long_description": "Fetches your latest game, runs Stockfish on every move, explains what went wrong and why, flags moves you rushed, and opens a review in your browser with the board, an Explain button for each mistake, and a summary of what to work on. Needs Stockfish installed (brew install stockfish).",
+  "author": { "name": "devam-k-code", "url": "https://github.com/devam-k-code" },
+  "repository": { "type": "git", "url": "https://github.com/devam-k-code/chess-coach-mcp" },
+  "homepage": "https://github.com/devam-k-code/chess-coach-mcp",
+  "license": "GPL-3.0-or-later",
+  "keywords": ["chess", "stockfish", "chess.com", "lichess", "coach"],
+  "icon": "icon.png",
+  "server": {
+    "type": "uv",
+    "entry_point": "server.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": ["run", "--directory", "${__dirname}", "server.py"],
+      "env": {
+        "STOCKFISH_PATH": "${user_config.stockfish_path}",
+        "CHESS_COACH_DEPTH": "${user_config.depth}"
+      }
+    }
+  },
+  "tools": [
+    { "name": "analyze_last_game", "description": "Analyze your latest Chess.com or Lichess game: accuracy, eval curve and your worst moves" },
+    { "name": "analyze_pgn", "description": "Analyze any game pasted as PGN" },
+    { "name": "recent_mistake_patterns", "description": "Find recurring weaknesses across your recent games" },
+    { "name": "build_html_report", "description": "Open the interactive game review in your browser" }
+  ],
+  "user_config": {
+    "stockfish_path": {
+      "type": "file",
+      "title": "Stockfish",
+      "description": "Only needed if Stockfish isn't found automatically (it looks in /opt/homebrew/bin and /usr/local/bin).",
+      "required": false
+    },
+    "depth": {
+      "type": "number",
+      "title": "Analysis depth",
+      "description": "How deep Stockfish searches each move. 10 is fast, 18 is thorough.",
+      "default": 14,
+      "min": 6,
+      "max": 25,
+      "required": false
+    }
+  },
+  "compatibility": {
+    "platforms": ["darwin", "linux", "win32"],
+    "runtimes": { "python": ">=3.10" }
+  }
+}
