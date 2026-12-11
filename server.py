@@ -104,7 +104,34 @@ def _archives(username):
 
 
 # gets the most recent games first
-def fetch_recent_games(username, count=1):
+# standard chess only: variants like chess960 or crazyhouse don't fit the analysis
+LICHESS_PERFS = "ultraBullet,bullet,blitz,rapid,classical,correspondence"
+
+
+def _site(site):
+    s = (site or "chess.com").strip().lower()
+    if s in ("chess.com", "chesscom", "chess"):
+        return "chess.com"
+    if s in ("lichess", "lichess.org"):
+        return "lichess"
+    raise ValueError(f"Unknown site '{site}'. Use 'chess.com' or 'lichess'.")
+
+
+def _lichess_games(username, count):
+    """Newest first, in the same shape as chess.com's games: {"pgn", "url", "time_class"}."""
+    name = urllib.parse.quote(username.strip(), safe="")
+    url = (f"https://lichess.org/api/games/user/{name}?max={count}"
+           f"&pgnInJson=true&clocks=true&perfType={LICHESS_PERFS}")
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/x-ndjson"})
+    with urllib.request.urlopen(req, timeout=60, context=SSL_CONTEXT) as r:
+        rows = [json.loads(line) for line in r if line.strip()]  # one game per line
+    return [{"pgn": g["pgn"], "url": f"https://lichess.org/{g['id']}", "time_class": g.get("speed")}
+            for g in rows if g.get("pgn") and g.get("id", "").isalnum()]
+
+
+def fetch_recent_games(username, count=1, site="chess.com"):
+    if _site(site) == "lichess":
+        return _lichess_games(username, count)
     games = []
     for month_url in reversed(_archives(username)):
         if not month_url.startswith("https://api.chess.com/pub/player/"):
@@ -117,10 +144,10 @@ def fetch_recent_games(username, count=1):
     return games
 
 
-def fetch_last_game(username):
-    games = fetch_recent_games(username, 1)
+def fetch_last_game(username, site="chess.com"):
+    games = fetch_recent_games(username, 1, site)
     if not games:
-        raise ValueError(f"No games found for '{username}'.")
+        raise ValueError(f"No games found for '{username}' on {_site(site)}.")
     return games[0]
 
 
@@ -367,14 +394,14 @@ def _debrief(game, depth, you):
 
 
 @mcp.tool()
-def analyze_last_game(username: str, depth: int = DEFAULT_DEPTH) -> str:
-    """Analyze the player's most recent Chess.com game with Stockfish.
+def analyze_last_game(username: str, depth: int = DEFAULT_DEPTH, site: str = "chess.com") -> str:
+    """Analyze the player's most recent game with Stockfish. site: "chess.com" (default) or "lichess".
     Returns accuracy for both sides, the eval curve, and your worst moves,
     each with the better move, the opponent's punishing reply, why it went wrong
     (reason), and how long it took (seconds).
     To show the player a visual review, write coaching notes for these moves and
     pass them to build_html_report. depth: 10 is fast, 18 is thorough."""
-    g = fetch_last_game(username)
+    g = fetch_last_game(username, site)
     s, _, worst = _debrief(_read_pgn(g["pgn"]), depth, username)
     return json.dumps({"summary": s, "worst_moves": worst,
                        "url": g.get("url"), "time_class": g.get("time_class")}, indent=1)
@@ -390,12 +417,12 @@ def analyze_pgn(pgn: str, you: str = "", depth: int = DEFAULT_DEPTH) -> str:
 
 
 @mcp.tool()
-def recent_mistake_patterns(username: str, count: int = 10, depth: int = 12) -> str:
-    """Analyze the player's last `count` games to find recurring weaknesses:
+def recent_mistake_patterns(username: str, count: int = 10, depth: int = 12, site: str = "chess.com") -> str:
+    """Analyze the player's last `count` games (site: "chess.com" or "lichess") to find recurring weaknesses:
     average accuracy, blunders, and games lost from a winning position.
     Uses a lower depth by default because it analyzes many games."""
     games = []
-    for g in fetch_recent_games(username, max(1, min(MAX_GAMES, int(count)))):
+    for g in fetch_recent_games(username, max(1, min(MAX_GAMES, int(count))), site):
         try:
             s, _, _ = _debrief(_read_pgn(g["pgn"]), depth, username)
         except Exception as e:  # one broken game shouldn't stop the rest
@@ -469,11 +496,11 @@ def _clean_notes(notes, reports):
 
 @mcp.tool()
 def build_html_report(username: str = "", pgn: str = "", depth: int = DEFAULT_DEPTH,
-                      notes: list[dict] | None = None, overview: str = "") -> str:
+                      notes: list[dict] | None = None, overview: str = "", site: str = "chess.com") -> str:
     """Analyze a game and open a visual review in the browser: board, eval bar,
     move list, a card for every move with the better move and how mistakes get
     punished, and a step-by-step "Explain" for each mistake.
-    Give EITHER `username` (their latest Chess.com game) OR `pgn` text.
+    Give EITHER `username` (their latest game on `site`: "chess.com" or "lichess") OR `pgn` text.
 
     Write the coaching yourself, as a coach talking to the player:
     first call analyze_last_game (or analyze_pgn) and study worst_moves, then call
@@ -490,9 +517,11 @@ def build_html_report(username: str = "", pgn: str = "", depth: int = DEFAULT_DE
     if pgn.strip():
         game, url = _read_pgn(pgn), None
     elif username.strip():
-        g = fetch_last_game(username)
+        g = fetch_last_game(username, site)
         game, url = _read_pgn(g["pgn"]), g.get("url")
-        avatars = {side: _avatar(game.headers.get(side.title(), "")) for side in ("white", "black")}
+        # lichess has no profile pictures; the report draws a letter instead
+        avatars = ({side: _avatar(game.headers.get(side.title(), "")) for side in ("white", "black")}
+                   if _site(site) == "chess.com" else {})
     else:
         raise ValueError("Give either a username or a PGN.")
 

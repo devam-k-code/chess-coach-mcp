@@ -523,8 +523,10 @@ function drawPlan() {
 }
 
 function drawFooter() {
-  if (!/^https:\/\/www\.chess\.com\//.test(D.url)) return;
-  const a = el("a", null, "Open on Chess.com");
+  const site = /^https:\/\/www\.chess\.com\//.test(D.url) ? "Chess.com"
+             : /^https:\/\/lichess\.org\/[A-Za-z0-9]+$/.test(D.url) ? "Lichess" : null;
+  if (!site) return;
+  const a = el("a", null, "Open on " + site);
   a.href = D.url; a.target = "_blank"; a.rel = "noopener";
   $("footer").append(a);
 }

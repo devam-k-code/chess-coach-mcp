@@ -275,3 +275,25 @@ def test_report_with_notes_returns_a_short_answer(monkeypatch, tmp_path):
     assert short == {"report": str(tmp_path / "r.html"), "notes_used": 1}
     full = json.loads(server.build_html_report(pgn=pgn, depth=8))
     assert "summary" in full and "worst_moves" in full
+
+
+def test_site_names():
+    assert server._site("Lichess.org") == "lichess"
+    assert server._site("") == "chess.com"
+    with pytest.raises(ValueError):
+        server._site("chess24")
+
+
+def test_lichess_games_are_read_from_ndjson(monkeypatch):
+    import contextlib, json
+    seen = []
+    rows = [{"id": "abc123", "speed": "blitz", "pgn": "1. e4 e5 *"},
+            {"id": "../x", "speed": "blitz", "pgn": "1. d4 *"}]  # a strange id is dropped
+    @contextlib.contextmanager
+    def fake_urlopen(req, timeout, context):
+        seen.append(req.full_url)
+        yield [json.dumps(r).encode() + b"\n" for r in rows] + [b"\n"]
+    monkeypatch.setattr(server.urllib.request, "urlopen", fake_urlopen)
+    games = server.fetch_recent_games("Some User/x", 2, site="lichess")
+    assert games == [{"pgn": "1. e4 e5 *", "url": "https://lichess.org/abc123", "time_class": "blitz"}]
+    assert seen[0].startswith("https://lichess.org/api/games/user/Some%20User%2Fx?max=2&")

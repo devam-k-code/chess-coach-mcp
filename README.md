@@ -1,6 +1,6 @@
 # chess-coach
 
-An MCP server that reviews your Chess.com games. It fetches the game, runs Stockfish on every move, works out what went wrong and why, and opens an interactive review in your browser.
+An MCP server that reviews your Chess.com and Lichess games. It fetches the game, runs Stockfish on every move, works out what went wrong and why, and opens an interactive review in your browser.
 
 ![Game review of Morphy's Opera Game](docs/screenshot.png)
 
@@ -21,7 +21,7 @@ Built for Claude Desktop: Claude runs the analysis, writes the coaching notes an
 
 | Tool | What it does |
 |---|---|
-| `analyze_last_game` | Analyzes your latest Chess.com game: accuracy for both sides, the eval curve and your worst moves |
+| `analyze_last_game` | Analyzes your latest Chess.com or Lichess game: accuracy for both sides, the eval curve and your worst moves |
 | `analyze_pgn` | The same for any game pasted as PGN |
 | `recent_mistake_patterns` | Looks across your last N games for recurring problems, like throwing away winning positions |
 | `build_html_report` | Opens the visual review. The assistant can pass in its own coaching notes for each mistake; moves without a note get the built-in wording |
@@ -49,7 +49,7 @@ Then add the server to your MCP client. For Claude Desktop, that's `claude_deskt
 }
 ```
 
-Restart the client and ask it to review your last game with your Chess.com username.
+Restart the client and ask it to review your last game, giving your Chess.com or Lichess username. Chess.com is the default; say "on Lichess" to use that instead.
 
 ### Options
 
