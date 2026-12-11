@@ -2,7 +2,7 @@
 
 An MCP server that reviews your Chess.com and Lichess games. It fetches the game, runs Stockfish on every move, works out what went wrong and why, and opens an interactive review in your browser.
 
-![Game review of Morphy's Opera Game](docs/screenshot.png)
+![Claude reviewing a game: the report opens, jumps to a blunder and plays out why it lost](docs/demo.gif)
 
 ## What it does
 
@@ -14,6 +14,8 @@ An MCP server that reviews your Chess.com and Lichess games. It fetches the game
 - **Sums up what to work on**, grouping your mistakes by the habit that would fix them.
 
 The report is a single HTML file with everything built in, so it works offline.
+
+![Game review of Morphy's Opera Game](docs/screenshot.png)
 
 Built for Claude Desktop: Claude runs the analysis, writes the coaching notes and talks you through the game. It's a standard MCP server, so other MCP clients can use the tools too.
 
