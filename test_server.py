@@ -170,6 +170,7 @@ def test_report_embeds_the_game_safely():
     moves = server.analyze_game(game, depth=8)
     page = report.render_html(server.summary(game, moves, "devam"), moves, server.MATE_CAP)
     assert page.count("</script>") == 2  # only the two real closing tags
+    assert "<b>x" not in page and "<!--" not in page
     data = json.loads(page.split('id="data">')[1].split("</script>")[0])
     assert data["white"] == "</script><b>x"
     assert [m["san"] for m in data["moves"]][-1] == "Qxf7#"
@@ -233,3 +234,44 @@ def test_piece_set_loads_with_unique_gradients():
     pieces = report._pieces()
     assert sorted(pieces) == sorted("KQRBNPkqrbnp")
     assert all("<svg" not in svg and 'id="a"' not in svg for svg in pieces.values())
+
+
+def test_username_cant_change_the_api_path(monkeypatch):
+    seen = []
+    monkeypatch.setattr(server, "_get_json", lambda url: seen.append(url) or {"archives": []})
+    server._archives("bob/../../x?y#z")
+    assert seen == ["https://api.chess.com/pub/player/bob%2F..%2F..%2Fx%3Fy%23z/games/archives"]
+
+
+def test_only_chess_com_archive_links_are_followed(monkeypatch):
+    seen = []
+    def fake(url):
+        seen.append(url)
+        if url.endswith("/archives"):
+            return {"archives": ["https://api.chess.com/pub/player/a/games/2026/12", "https://evil.example/x"]}
+        return {"games": [{"pgn": "1. e4 *"}]}
+    monkeypatch.setattr(server, "_get_json", fake)
+    monkeypatch.setattr(server.time, "sleep", lambda s: None)
+    server.fetch_recent_games("a", 5)
+    assert "https://evil.example/x" not in seen
+
+
+@needs_engine
+def test_depth_is_capped(monkeypatch):
+    depths = []
+    monkeypatch.setattr(server, "analyze_game", lambda game, depth: depths.append(depth) or [])
+    monkeypatch.setattr(server, "summary", lambda game, reports, you: {"you": None})
+    server._debrief(read("1. e4 *"), 999, None)
+    assert depths == [server.MAX_DEPTH]
+
+
+@needs_engine
+def test_report_with_notes_returns_a_short_answer(monkeypatch, tmp_path):
+    import json
+    monkeypatch.setattr(server, "REPORT_PATH", str(tmp_path / "r.html"))
+    monkeypatch.setattr(server.webbrowser, "open", lambda url: None)
+    pgn = "1. e4 d5 2. Qg4 Bxg4 *"
+    short = json.loads(server.build_html_report(pgn=pgn, depth=8, notes=[{"ply": 3, "why": "x"}, {"ply": 99, "why": "y"}]))
+    assert short == {"report": str(tmp_path / "r.html"), "notes_used": 1}
+    full = json.loads(server.build_html_report(pgn=pgn, depth=8))
+    assert "summary" in full and "worst_moves" in full

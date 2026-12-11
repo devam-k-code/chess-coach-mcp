@@ -78,7 +78,7 @@ def _game_data(summary, reports, url, depth, cap, avatars, notes=None, overview=
 def render_html(summary, reports, cap, url=None, depth=None, avatars=None, notes=None, overview=""):
     data = json.dumps(_game_data(summary, reports, url, depth, cap, avatars, notes, overview))
     # player names come from the PGN, so they must not be able to close the <script> tag
-    data = data.replace("</", "<\\/")
+    data = data.replace("<", "\\u003c")  # no "<" at all, so nothing in the data can end or confuse the <script>
     title = html.escape(f"{summary['white']} vs {summary['black']}")
     return TEMPLATE.replace("__TITLE__", title).replace("__DATA__", data)
 

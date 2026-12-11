@@ -13,6 +13,7 @@ import os
 import re
 import ssl
 import time
+import urllib.parse
 import urllib.request
 import webbrowser
 from dataclasses import asdict, dataclass
@@ -97,7 +98,8 @@ def _get_json(url):
 
 
 def _archives(username):
-    name = username.strip().lower()
+    # quoted, so a name with / ? or # can't point the request at a different API path
+    name = urllib.parse.quote(username.strip().lower(), safe="")
     return _get_json(f"https://api.chess.com/pub/player/{name}/games/archives")["archives"]
 
 
@@ -105,6 +107,8 @@ def _archives(username):
 def fetch_recent_games(username, count=1):
     games = []
     for month_url in reversed(_archives(username)):
+        if not month_url.startswith("https://api.chess.com/pub/player/"):
+            continue  # only ever follow links back to chess.com's own API
         month = _get_json(month_url).get("games", [])
         games.extend(reversed(month))
         if len(games) >= count:
@@ -347,8 +351,13 @@ def _read_pgn(pgn):
     return game
 
 
+MAX_DEPTH = 25   # deeper takes minutes per game for little gain
+MAX_GAMES = 50   # for recent_mistake_patterns
+
+
 def _debrief(game, depth, you):
-    reports = analyze_game(game, depth)
+    # depth comes from the model, so keep it in a range that finishes
+    reports = analyze_game(game, max(1, min(MAX_DEPTH, int(depth))))
     s = summary(game, reports, you)
     # your worst moves first, or both sides' if we don't know which side you were
     yours = [m for m in reports if s["you"] in (None, m.color)]
@@ -386,7 +395,7 @@ def recent_mistake_patterns(username: str, count: int = 10, depth: int = 12) -> 
     average accuracy, blunders, and games lost from a winning position.
     Uses a lower depth by default because it analyzes many games."""
     games = []
-    for g in fetch_recent_games(username, count):
+    for g in fetch_recent_games(username, max(1, min(MAX_GAMES, int(count)))):
         try:
             s, _, _ = _debrief(_read_pgn(g["pgn"]), depth, username)
         except Exception as e:  # one broken game shouldn't stop the rest
@@ -476,7 +485,8 @@ def build_html_report(username: str = "", pgn: str = "", depth: int = DEFAULT_DE
         the punishing line: the page already shows both on the board. Only use
         moves and squares from the engine data; never invent a line.
       overview: 2-4 sentences on what to work on after this game.
-    Moves you leave out get the built-in wording. Returns the stats and worst moves."""
+    Moves you leave out get the built-in wording. With notes, returns only the report
+    path and how many notes were used; without, also the stats and worst moves."""
     if pgn.strip():
         game, url = _read_pgn(pgn), None
     elif username.strip():
@@ -487,12 +497,15 @@ def build_html_report(username: str = "", pgn: str = "", depth: int = DEFAULT_DE
         raise ValueError("Give either a username or a PGN.")
 
     s, reports, worst = _debrief(game, depth, username or None)
+    clean = _clean_notes(notes, reports)
     with open(REPORT_PATH, "w", encoding="utf-8") as f:
         f.write(report.render_html(s, reports, MATE_CAP, url=url, depth=depth,
                                    avatars=avatars if url else None,
-                                   notes=_clean_notes(notes, reports),
+                                   notes=clean,
                                    overview=overview.strip()[:NOTE_LIMIT * 2] if isinstance(overview, str) else ""))
     webbrowser.open("file://" + REPORT_PATH)
+    if notes:  # the model already has the stats from analyze_*, so don't send them twice
+        return json.dumps({"report": REPORT_PATH, "notes_used": len(clean)})
     return json.dumps({"report": REPORT_PATH, "summary": s, "worst_moves": worst}, indent=1)
 
 
