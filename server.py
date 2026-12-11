@@ -10,6 +10,7 @@ import io
 import json
 import math
 import os
+import pathlib
 import shutil
 import re
 import ssl
@@ -536,7 +537,7 @@ def build_html_report(username: str = "", pgn: str = "", depth: int = DEFAULT_DE
                                    avatars=avatars if url else None,
                                    notes=clean,
                                    overview=overview.strip()[:NOTE_LIMIT * 2] if isinstance(overview, str) else ""))
-    webbrowser.open("file://" + REPORT_PATH)
+    webbrowser.open(pathlib.Path(REPORT_PATH).as_uri())  # file:///C:/... on Windows, file:///Users/... on a Mac
     if notes:  # the model already has the stats from analyze_*, so don't send them twice
         return json.dumps({"report": REPORT_PATH, "notes_used": len(clean)})
     return json.dumps({"report": REPORT_PATH, "summary": s, "worst_moves": worst}, indent=1)

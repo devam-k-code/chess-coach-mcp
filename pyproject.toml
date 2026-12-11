@@ -1,6 +1,6 @@
 [project]
 name = "chess-coach"
-version = "0.1.0"
+version = "0.1.1"
 description = "MCP server that reviews your Chess.com and Lichess games with Stockfish"
 requires-python = ">=3.10"
 license = "GPL-3.0-or-later"

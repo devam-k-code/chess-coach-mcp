@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "chess-coach",
   "display_name": "Chess Coach",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Reviews your Chess.com and Lichess games with Stockfish and opens an interactive coaching report.",
   "long_description": "Fetches your latest game, runs Stockfish on every move, explains what went wrong and why, flags moves you rushed, and opens a review in your browser with the board, an Explain button for each mistake, and a summary of what to work on. Needs Stockfish installed (brew install stockfish).",
   "author": { "name": "devam-k-code", "url": "https://github.com/devam-k-code" },

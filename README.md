@@ -32,11 +32,26 @@ Built for Claude Desktop: Claude runs the analysis, writes the coaching notes an
 
 The easy way, for Claude Desktop:
 
-1. Install Stockfish: `brew install stockfish` on a Mac, or from [stockfishchess.org](https://stockfishchess.org/download/).
+1. Install Stockfish: `brew install stockfish` on a Mac. On Windows, download it from [stockfishchess.org](https://stockfishchess.org/download/), unzip it, and after installing the extension point its **Stockfish** setting at the `.exe`.
 2. Download `chess-coach.mcpb` from the [latest release](https://github.com/devam-k-code/chess-coach-mcp/releases/latest).
 3. Double-click it and click **Install** in Claude Desktop.
 
 Then ask Claude to review your last game, with your Chess.com or Lichess username.
+
+Claude Desktop warns that extensions get access to your computer. It shows that for every extension outside Anthropic's directory. chess-coach only fetches your games, runs Stockfish and writes one report file, and all the code is in this repo.
+
+### Usage
+
+One review costs roughly 2,000–2,500 tokens of Claude usage:
+
+| Part | Tokens |
+|---|---|
+| Game analysis sent to Claude | ~900 |
+| Claude writing notes for your mistakes | ~600 |
+| Opening the report | ~20 |
+| Claude's reply to you | 300–600 |
+
+While the extension is on, its tool descriptions add about 500 tokens to each chat. The report itself costs nothing: it opens in your browser and Claude never reads it.
 
 ## Manual setup
 
