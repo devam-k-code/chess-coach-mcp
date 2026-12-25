@@ -243,6 +243,13 @@ def test_username_cant_change_the_api_path(monkeypatch):
     assert seen == ["https://api.chess.com/pub/player/bob%2F..%2F..%2Fx%3Fy%23z/games/archives"]
 
 
+def test_avatar_username_cant_change_the_api_path(monkeypatch):
+    seen = []
+    monkeypatch.setattr(server, "_get_json", lambda url: seen.append(url) or {})
+    assert server._avatar("Bob/../../x?y#z") == ""
+    assert seen == ["https://api.chess.com/pub/player/bob%2F..%2F..%2Fx%3Fy%23z"]
+
+
 def test_only_chess_com_archive_links_are_followed(monkeypatch):
     seen = []
     def fake(url):

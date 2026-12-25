@@ -465,7 +465,8 @@ def _avatar(username):
     """The player's Chess.com profile picture as a data: URL, so the report works
     offline. Empty if they have none or anything goes wrong."""
     try:
-        url = _get_json(f"https://api.chess.com/pub/player/{username.strip().lower()}").get("avatar")
+        name = urllib.parse.quote(username.strip().lower(), safe="")
+        url = _get_json(f"https://api.chess.com/pub/player/{name}").get("avatar")
         if not url or not url.startswith("https://images.chesscomfiles.com/"):
             return ""
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
