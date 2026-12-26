@@ -304,3 +304,10 @@ def test_lichess_games_are_read_from_ndjson(monkeypatch):
     games = server.fetch_recent_games("Some User/x", 2, site="lichess")
     assert games == [{"pgn": "1. e4 e5 *", "url": "https://lichess.org/abc123", "time_class": "blitz"}]
     assert seen[0].startswith("https://lichess.org/api/games/user/Some%20User%2Fx?max=2&")
+
+
+def test_user_agent_uses_manifest_version():
+    import json
+    import pathlib
+    version = json.loads(pathlib.Path("manifest.json").read_text())["version"]
+    assert server.USER_AGENT.startswith(f"chess-coach/{version} ")

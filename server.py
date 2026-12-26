@@ -43,8 +43,10 @@ DEFAULT_DEPTH = int(os.environ.get("CHESS_COACH_DEPTH") or "14")
 MATE_CAP = 1000
 
 # chess.com asks API clients to say who they are
+_MANIFEST = pathlib.Path(__file__).with_name("manifest.json")
+VERSION = json.loads(_MANIFEST.read_text())["version"]
 CONTACT = os.environ.get("CHESS_COACH_CONTACT", "anonymous")
-USER_AGENT = f"chess-coach/0.1 (contact: {CONTACT})"
+USER_AGENT = f"chess-coach/{VERSION} (contact: {CONTACT})"
 
 PIECE_VALUES = {
     chess.PAWN: 1,
